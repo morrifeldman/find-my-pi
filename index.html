@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Find my Pi</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --red: #d01010; --dim: #8a1414; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; max-width: 480px; padding: 24px 16px; background: #000; color: var(--red); font: 18px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 12px; }
+  button, #links a {
+    display: block; width: 100%; min-height: 60px; margin: 12px 0; padding: 14px; border: 2px solid var(--red); border-radius: 12px;
+    background: #000; color: var(--red); font: inherit; font-weight: 700; text-align: center; text-decoration: none;
+  }
+  .note, label { font-size: 15px; color: var(--dim); }
+  input { width: 5em; margin-left: 8px; padding: 8px; background: #000; color: var(--red); border: 2px solid var(--dim); border-radius: 8px; font: inherit; }
+</style>
+</head>
+<body>
+<h1>Find my Pi</h1>
+<p id="message" role="status"></p>
+<div id="links"></div>
+<button id="find" type="button">Find it</button>
+<p class="note" id="why">The browser tells a page which networks this phone is on only if the page may use the
+  microphone. Nothing is recorded, and nothing leaves the phone.</p>
+<label>Last number of the Pi's address<input id="last" type="number" min="1" max="254" inputmode="numeric"></label>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const ANSWER_MS = 5000;
+const GATHER_MS = 2000;
+
+$("last").value = localStorage.getItem("last") ?? 101;
+$("last").addEventListener("change", () => localStorage.setItem("last", $("last").value));
+
+const isPrivate = (address) => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.[\d.]+$/.test(address);
+
+// The addresses of this phone, from the connection offers it would make.
+async function ownAddresses() {
+  const connection = new RTCPeerConnection({ iceServers: [] });
+  const found = new Set();
+  const gathered = new Promise((done) => {
+    connection.onicecandidate = ({ candidate }) => {
+      if (!candidate) done();
+      else if (candidate.address) found.add(candidate.address);
+    };
+    setTimeout(done, GATHER_MS);
+  });
+  connection.createDataChannel("");
+  await connection.setLocalDescription();
+  await gathered;
+  connection.close();
+  return [...found].filter(isPrivate);
+}
+
+function piAddress(own) {
+  const network = own.slice(0, own.lastIndexOf("."));
+  // On its own network the Pi is the first address.
+  return network === "10.42.0" ? "10.42.0.1" : `${network}.${$("last").value}`;
+}
+
+// An HTTPS page may not read what the Pi says over HTTP, but it can tell
+// whether anything answered. Browsers differ in which of the two they allow.
+function answers(address) {
+  const url = `http://${address}/icon-192.png?${Date.now()}`;
+  const fetched = fetch(url, { mode: "no-cors", targetAddressSpace: "local", signal: AbortSignal.timeout(ANSWER_MS) });
+  const shown = new Promise((loaded, failed) => {
+    const image = new Image();
+    image.onload = loaded;
+    image.onerror = failed;
+    setTimeout(failed, ANSWER_MS);
+    image.src = url;
+  });
+  return Promise.any([fetched, shown]).then(() => address);
+}
+
+async function find() {
+  $("find").hidden = true;
+  $("links").replaceChildren();
+  $("message").textContent = "Looking…";
+  let microphone = null;
+  try {
+    // Open while the addresses are gathered; without it they come disguised.
+    microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const addresses = [...new Set((await ownAddresses()).map(piAddress))];
+    if (!addresses.length) throw new Error("This phone is on no Wi-Fi and has no hotspot on.");
+    // Shown at once, as the check may be slow or not allowed.
+    $("links").replaceChildren(...addresses.map((address) => {
+      const link = document.createElement("a");
+      link.href = `http://${address}/`;
+      link.textContent = address;
+      return link;
+    }));
+    const address = await Promise.any(addresses.map(answers)).catch(() => null);
+    if (address) {
+      $("message").textContent = `Found it at ${address}.`;
+      location.href = `http://${address}/`;
+    } else {
+      $("message").textContent = "No answer. The Pi may still be starting, or this browser may not let the page check: try an address.";
+    }
+  } catch (error) {
+    $("message").textContent = error.name === "NotAllowedError" ? "The microphone was not allowed, so the address stays hidden." : error.message;
+  } finally {
+    microphone?.getTracks().forEach((track) => track.stop());
+    $("find").hidden = false;
+    $("find").textContent = "Look again";
+  }
+}
+
+$("find").addEventListener("click", find);
+// Works without a signal once it has been opened.
+navigator.serviceWorker?.register("sw.js");
+// Once allowed, opening the page is enough.
+navigator.permissions?.query({ name: "microphone" }).then(({ state }) => { if (state === "granted") find(); }, () => {});
+</script>
+</body>
+</html>
