@@ -26,6 +26,7 @@
 <p id="message" role="status"></p>
 <div id="links"></div>
 <button id="find" type="button">Find it</button>
+<p class="note" id="save">To keep it, choose <b>Add to Home screen</b> in the browser's menu. Opened from there, it looks at once.</p>
 <p class="note" id="why">The browser tells a page which networks this phone is on only if the page may use the
   microphone. Nothing is recorded, and nothing leaves the phone.</p>
 <label>Last number of the Pi's address<input id="last" type="number" min="1" max="254" inputmode="numeric"></label>
@@ -100,7 +101,9 @@ async function find() {
     const address = await Promise.any(addresses.map(answers)).catch(() => null);
     if (address) {
       $("message").textContent = `Found it at ${address}.`;
-      location.href = `http://${address}/`;
+      // Going back from the Pi should not land here and jump forward again.
+      if (fromIcon) location.replace(`http://${address}/`);
+      else location.href = `http://${address}/`;
     } else {
       $("message").textContent = "No answer. The Pi may still be starting, or this browser may not let the page check: try an address.";
     }
@@ -116,8 +119,13 @@ async function find() {
 $("find").addEventListener("click", find);
 // Works without a signal once it has been opened.
 navigator.serviceWorker?.register("sw.js");
-// Once allowed, opening the page is enough.
-navigator.permissions?.query({ name: "microphone" }).then(({ state }) => { if (state === "granted") find(); }, () => {});
+// The home screen icon opens the page with "?go", to look at once. Opened by its
+// plain address it waits for a tap, or it would be gone before it can be added.
+const fromIcon = new URLSearchParams(location.search).has("go");
+$("save").hidden = fromIcon;
+if (fromIcon) {
+  navigator.permissions?.query({ name: "microphone" }).then(({ state }) => { if (state === "granted") find(); }, () => {});
+}
 </script>
 </body>
 </html>

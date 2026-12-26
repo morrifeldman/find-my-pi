@@ -1,7 +1,8 @@
 {
   "name": "Find my Pi",
   "short_name": "Find my Pi",
-  "start_url": "./",
+  "id": "./",
+  "start_url": "./?go",
   "scope": "./",
   "display": "standalone",
   "background_color": "#000000",
